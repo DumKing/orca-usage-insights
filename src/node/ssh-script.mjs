@@ -25,7 +25,9 @@ export const LIST_SCRIPT = [
   "  printf '%s/sessions\\n%s/archived_sessions\\n' \"$c\" \"$c\"",
   '}',
   'roots_pi() {',
-  '  printf \'%s/sessions\\n\' "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"',
+  '  d="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"',
+  '  case "$d" in "~"|"~/"*) d="$HOME${d#?}" ;; esac',
+  '  printf \'%s/sessions\\n\' "$d"',
   '}',
   "if find / -maxdepth 0 -printf '' >/dev/null 2>&1; then GNU=1; else GNU=0; fi",
   'seen=""',
@@ -77,7 +79,7 @@ KEEP = ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creat
 MARKS = {
     'claude': (b'"usage"',),
     'codex': (b'token_count', b'turn_context', b'session_meta'),
-    'pi': (b'"role":"assistant"', b'"type":"session"'),
+    'pi': (b'"usage":{', b'"type":"session"'),
 }
 def usage(u):
     r = {k: u[k] for k in KEEP if k in u}
@@ -102,17 +104,24 @@ def codex(o):
     if t == 'event_msg' and p.get('type') == 'token_count':
         return {'type': t, 'id': o.get('id'), 'timestamp': o.get('timestamp'), 'payload': {'id': p.get('id'), 'type': 'token_count', 'info': p.get('info')}}
     return None
+def pi_usage(u):
+    return {k: u[k] for k in ('input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h') if k in u}
 def pi(o):
     t = o.get('type')
     if t == 'session':
         return {'type': t, 'id': o.get('id'), 'cwd': o.get('cwd')}
-    m = o.get('message')
-    if t != 'message' or not isinstance(m, dict) or m.get('role') != 'assistant' or not isinstance(m.get('usage'), dict):
+    out = {'type': t, 'id': o.get('id'), 'timestamp': o.get('timestamp')}
+    if t == 'message':
+        m = o.get('message')
+        if not isinstance(m, dict) or m.get('role') not in ('assistant', 'toolResult') or not isinstance(m.get('usage'), dict):
+            return None
+        out['message'] = {'role': m['role'], 'timestamp': m.get('timestamp'), 'model': m.get('model'), 'usage': pi_usage(m['usage'])}
+    elif t in ('usage', 'compaction', 'branch_summary') and isinstance(o.get('usage'), dict):
+        out['model'] = o.get('model')
+        out['usage'] = pi_usage(o['usage'])
+    else:
         return None
-    u = m['usage']
-    return {'type': t, 'id': o.get('id'), 'timestamp': o.get('timestamp'),
-            'message': {'role': 'assistant', 'id': o.get('id'), 'timestamp': m.get('timestamp'), 'model': m.get('model'),
-                        'usage': {k: u[k] for k in ('input', 'output', 'cacheRead', 'cacheWrite') if k in u}}}
+    return out
 PICK = {'claude': claude, 'codex': codex, 'pi': pi}
 for job in sys.stdin.read().split('\n'):
     if not job:
@@ -180,7 +189,7 @@ export function readScript(jobs) {
     '    n=$((n - plen))',
     '  fi',
     "  if [ \"$n\" -gt 0 ]; then",
-    "    if [ \"$4\" = codex ]; then pick() { grep -F -e token_count -e turn_context -e session_meta; }; elif [ \"$4\" = pi ]; then pick() { grep -F -e '\"role\":\"assistant\"' -e '\"type\":\"session\"'; }; else pick() { grep -F -e '\"usage\"'; }; fi",
+    "    if [ \"$4\" = codex ]; then pick() { grep -F -e token_count -e turn_context -e session_meta; }; elif [ \"$4\" = pi ]; then pick() { grep -F -e '\"usage\":{' -e '\"type\":\"session\"'; }; else pick() { grep -F -e '\"usage\"'; }; fi",
     "    tail -c +\"$((off + 1))\" \"$p\" 2>/dev/null | head -c \"$n\" | pick | awk \"$AWKP\"",
     '  fi',
     "  printf '\\036N\\t%d\\n' \"$n\"",

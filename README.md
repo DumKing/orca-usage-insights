@@ -56,7 +56,7 @@ One **Filters** menu narrows it down: only sessions that ran in an Orca worktree
   </tr>
 </table>
 
-Cost is an estimate at list API prices, so it's what the same tokens would cost on the API, not your bill. Claude, OpenAI, OpenCode and Pi models are priced, per exact model, with long-prompt tiers and 1-hour cache writes ([more below](#prices)). OpenCode model names keep their channel (`opencode/` for Console, `opencode-go/` for Go), since the same model can cost different amounts on each; Pi keeps Mistral's own ids (`mistral-large-4`, `zai-glm-5-3`, ...), which models.dev prices under `mistral`. A model with no price counts toward tokens, and its cost shows as `+`.
+Cost is an estimate at list API prices, so it's what the same tokens would cost on the API, not your bill. Claude, OpenAI, OpenCode and Mistral models are priced, per exact model, with long-prompt tiers and 1-hour cache writes ([more below](#prices)). OpenCode model names keep their channel (`opencode/` for Console, `opencode-go/` for Go), since the same model can cost different amounts on each; Pi keeps Mistral's own ids (`mistral-large-4`, `zai-glm-5-3`, ...), which models.dev prices under `mistral` and **Sync prices** downloads. A model with no price counts toward tokens, and its cost shows as `+`.
 
 ## Breakdown
 
