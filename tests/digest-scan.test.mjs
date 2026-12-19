@@ -291,8 +291,9 @@ test('a scan digests extra Pi folders as pi and reads an old file whose session 
     // extra.pi is part of the scan's folder key, so this run does not join the default one.
     const result = await scanner.scan({ extra: { claude: [], codex: [], pi: [piDir] } });
     assert.ok(result.digests.some((d) => d.digest.harness === 'claude'), 'the default roots are still scanned');
-    const extra = result.digests.filter((d) => d.path.startsWith(piDir));
-    assert.deepEqual(extra.map((d) => [d.digest.harness, d.digest.requests]), [['pi', 1]]);
+    // By harness, not by path prefix: the temp dir can be a symlink (macOS /var), and the scan reports real paths.
+    const pi = result.digests.filter((d) => d.digest.harness === 'pi');
+    assert.deepEqual(pi.map((d) => [path.basename(d.path), d.digest.requests]), [['2026-11-03T10-00-00_abcd.jsonl', 1]]);
 
     // Records name a Pi session by its header id, the file by <time>_<id>; the date filter must match them.
     const old = createDigestScanner({ home: dir, env: { HOME: dir }, platform: 'linux', threads: 0 });
