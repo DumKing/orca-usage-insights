@@ -31,16 +31,16 @@ export const LIST_SCRIPT = [
   "if find / -maxdepth 0 -printf '' >/dev/null 2>&1; then GNU=1; else GNU=0; fi",
   'seen=""',
   'list() {',
-  '  kind=$1; pat=${2:-*.jsonl}',
+  '  kind=$1',
   '  while IFS= read -r d; do',
   '    [ -d "$d" ] || continue',
   '    real=$(cd "$d" 2>/dev/null && pwd -P) || continue',
   '    case " $seen " in *" $real "*) continue ;; esac',
   '    seen="$seen $real"',
   '    if [ "$GNU" = 1 ]; then',
-  "      find \"$real\" -type f -name \"$pat\" -printf \"$RS\"\"F\\t$kind\\t%s\\t%T@\\t%p\\n\" 2>/dev/null",
+  "      find \"$real\" -type f -name '*.jsonl' -printf \"$RS\"\"F\\t$kind\\t%s\\t%T@\\t%p\\n\" 2>/dev/null",
   '    else',
-  "      find \"$real\" -type f -name \"$pat\" -exec stat -f \"$RS\"\"F\t$kind\t%z\t%m\t%N\" {} + 2>/dev/null",
+  "      find \"$real\" -type f -name '*.jsonl' -exec stat -f \"$RS\"\"F\t$kind\t%z\t%m\t%N\" {} + 2>/dev/null",
   '    fi',
   '  done',
   '}',
@@ -52,7 +52,7 @@ export const LIST_SCRIPT = [
   '    real=$(cd "$d" 2>/dev/null && pwd -P) || continue',
   '    case " $seen " in *" $real "*) continue ;; esac',
   '    seen="$seen $real"',
-  `    python3 -c 'import os,sys; d=sys.argv[1]; rs="\\x1e"\nfor e in sorted(os.scandir(d), key=lambda x: x.name):\n  if not e.name.endswith(".db") or not (e.is_file() or e.is_symlink()): continue\n  try: st=os.stat(e.path)\n  except OSError: continue\n  sz=st.st_size; mt=st.st_mtime\n  try:\n    wst=os.stat(e.path+"-wal"); sz+=wst.st_size\n    if wst.st_mtime>mt: mt=wst.st_mtime\n  except OSError: pass\n  sys.stdout.write(f"{rs}F\\tantigravity\\t{sz}\\t{mt:.6f}\\t{e.path}\\n")' "$real" 2>/dev/null`,
+  `    python3 -c 'import os,sys; d=sys.argv[1]; rs="\\x1e"\nfor e in sorted(os.scandir(d), key=lambda x: x.name):\n  if not e.name.lower().endswith(".db") or not (e.is_file() or e.is_symlink()): continue\n  try: st=os.stat(e.path)\n  except OSError: continue\n  sz=st.st_size; mt=st.st_mtime\n  try:\n    wst=os.stat(e.path+"-wal"); sz+=wst.st_size\n    if wst.st_mtime>mt: mt=wst.st_mtime\n  except OSError: pass\n  sys.stdout.write(f"{rs}F\\tantigravity\\t{sz}\\t{mt:.6f}\\t{e.path}\\n")' "$real" 2>/dev/null`,
   '  done',
   'fi',
   "printf '%sE\\n' \"$RS\"",
@@ -160,9 +160,10 @@ def _step_ms(buf):
         if fn in found: return found[fn]
     return next(iter(found.values()), None)
 def read_antigravity(path):
-    import sqlite3, urllib.parse
     try:
+        import sqlite3, urllib.parse  # a python3 without sqlite3 must not end the other reads
         st = os.stat(path)
+        if st.st_size == 0: return 0
         conn = sqlite3.connect('file:' + urllib.parse.quote(path, safe='/') + '?mode=ro', uri=True, timeout=2.0)
     except Exception:
         return -1
@@ -190,14 +191,17 @@ def read_antigravity(path):
         has_steps = 'steps' in tables
         step_cache = {}
         last_ms = fallback_ms
-        for idx, blob in conn.execute('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').fetchall():
+        for idx, blob in conn.execute('SELECT idx, data FROM gen_metadata ORDER BY idx ASC'):
             if not blob: continue
             inner = next((val for fn, wt, val in _pb(blob) if fn == 1 and wt == 2), None)
             if not inner: continue
-            model = ''; usage_b = None; req = ''; cid = ''; step_idx = -1
+            model = ''; usage_b = None; req = ''; cid = ''; step_idx = -1; ms = None
             for fn, wt, val in _pb(inner):
                 if wt != 2: continue
-                if fn == 4: usage_b = val
+                if fn == 9:
+                    for sf, sw, sv in _pb(val):
+                        if sf == 4 and sw == 2: ms = _ts_ms(sv)
+                elif fn == 4: usage_b = val
                 elif fn == 19: model = val.decode('utf-8', 'replace').strip()
                 elif fn == 20:
                     k = v = ''
@@ -207,28 +211,30 @@ def read_antigravity(path):
                             elif sf == 2: v = sv.decode('utf-8', 'replace')
                     if k == 'request_id' and v: req = v
                     elif k == 'cascade_id' and v: cid = v
-                    elif k == 'last_step_index' and v.isdigit(): step_idx = int(v)
+                    elif k == 'last_step_index' and v and all(c in '0123456789' for c in v): step_idx = int(v)
             if not usage_b: continue
-            inp = out = cr = th = tx = 0
+            inp = out = cw = cr = th = tx = 0
             for fn, wt, val in _pb(usage_b):
                 if wt != 0: continue
                 if fn == 2: inp = val
                 elif fn == 3: out = val
+                elif fn == 4: cw = val
                 elif fn == 5: cr = val
                 elif fn == 9: th = val
                 elif fn == 10: tx = val
             if out == 0 and (th > 0 or tx > 0): out = th + tx
-            if inp == 0 and out == 0 and cr == 0: continue
-            ms = None
-            if has_steps and step_idx >= 0:
+            if inp == 0 and out == 0 and cr == 0 and cw == 0: continue
+            if ms is None and has_steps and step_idx >= 0:
                 if step_idx not in step_cache:
-                    sr = conn.execute('SELECT metadata FROM steps WHERE idx = ?', (step_idx,)).fetchone()
-                    step_cache[step_idx] = _step_ms(sr[0]) if sr and sr[0] else None
+                    try:
+                        sr = conn.execute('SELECT metadata FROM steps WHERE idx = ?', (step_idx,)).fetchone()
+                        step_cache[step_idx] = _step_ms(sr[0]) if sr and sr[0] else None
+                    except Exception: step_cache[step_idx] = None
                 ms = step_cache[step_idx]
             if ms is None: ms = last_ms
             last_ms = ms
             rec_sid = cid or sid
-            rec = {'type': 'antigravity_usage', 'key': 'antigravity:' + (req or f'{rec_sid}:{idx}'), 'ms': ms, 'model': model or 'unknown', 'cwd': cwd, 'sessionId': rec_sid, 'input': inp, 'output': out, 'cacheRead': cr}
+            rec = {'type': 'antigravity_usage', 'key': 'antigravity:' + (req or f'{rec_sid}:{idx}'), 'ms': ms, 'model': model or 'unknown', 'cwd': cwd, 'sessionId': rec_sid, 'input': inp, 'output': out, 'cacheRead': cr, 'cacheWrite': cw}
             w(json.dumps(rec, separators=(',', ':'), ensure_ascii=False).encode('utf-8', 'surrogatepass') + b'\n')
         return st.st_size
     except Exception:
@@ -294,7 +300,7 @@ export function readScript(jobs) {
     '  p=$1; off=$2; sz=$3; n=$((sz - off))',
     "  printf '\\036B\\t%s\\n' \"$p\"",
     // Unreadable, vanished or shrunk since the listing: -1 tells the caller to read it whole next time.
-    '  if [ "$4" = antigravity ]; then printf \'\\036N\\t0\\n\'; return; fi',
+    '  if [ "$4" = antigravity ]; then printf \'\\036N\\t-1\\n\'; return; fi',
     '  if [ ! -r "$p" ]; then printf \'\\036N\\t-1\\n\'; return; fi',
     "  cur=$(wc -c < \"$p\" 2>/dev/null | tr -d ' ') || cur=0",
     "  if [ -z \"$cur\" ] || [ \"$cur\" -lt \"$sz\" ]; then printf '\\036N\\t-1\\n'; return; fi",

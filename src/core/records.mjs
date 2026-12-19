@@ -185,20 +185,21 @@ export function createAntigravityParser(ctx, state, { names } = {}) {
     const input = count(obj.input);
     const output = count(obj.output);
     const cacheRead = count(obj.cacheRead);
-    if (input === 0 && output === 0 && cacheRead === 0) return;
+    const cacheWrite = count(obj.cacheWrite);
+    if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return;
     const model = nonEmptyString(obj.model) ?? 'unknown';
     const cwd = rawCwd(obj.cwd);
     const recordProject = lastSegment(cwd) || project;
     const recordSession = nonEmptyString(obj.sessionId) ?? sessionId;
     const key = nonEmptyString(obj.key) ?? null;
     if (key === null) {
-      table.push(undefined, ms, 'antigravity', model, recordProject, recordSession, cwd, host, input, output, cacheRead, 0, 0);
+      table.push(undefined, ms, 'antigravity', model, recordProject, recordSession, cwd, host, input, output, cacheRead, cacheWrite, 0);
       return;
     }
     if (rowOf === null) rowOf = keyRows(table);
     const at = rowOf.get(key);
-    if (at === undefined) rowOf.set(key, table.push(key, ms, 'antigravity', model, recordProject, recordSession, cwd, host, input, output, cacheRead, 0, 0));
-    else table.replace(at, ms, 'antigravity', model, recordProject, recordSession, cwd, host, input, output, cacheRead, 0, 0);
+    if (at === undefined) rowOf.set(key, table.push(key, ms, 'antigravity', model, recordProject, recordSession, cwd, host, input, output, cacheRead, cacheWrite, 0));
+    else table.replace(at, ms, 'antigravity', model, recordProject, recordSession, cwd, host, input, output, cacheRead, cacheWrite, 0);
   };
   return {
     push(text) {

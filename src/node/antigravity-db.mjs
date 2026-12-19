@@ -68,18 +68,19 @@ export async function readAntigravityDb({ fs, path, key, names, prior = null, re
   try {
     const st = await fs.stat(path);
     const size = st.size;
+    // agy creates the file before writing it; opening it then takes a lock that can block that write.
+    if (size === 0) return { status: 'ok', key, table: new RecordTable(0, names), rows: new Map(), cursor: -1, size, gens: 0 };
     db = new DatabaseSync(path, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 2000');
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name));
     if (!tables.has('gen_metadata')) {
       const table = new RecordTable(0, names);
-      return { status: 'ok', key, table, rows: new Map(), cursor: -1, size };
+      return { status: 'ok', key, table, rows: new Map(), cursor: -1, size, gens: 0 };
     }
     let full = reset || prior === null || (prior.size !== undefined && size < prior.size);
-    if (!full && checkDeleted && prior.rows.size > 0) {
-      const countRow = db.prepare('SELECT count(*) AS n FROM gen_metadata').get();
-      if (!countRow || countRow.n < prior.rows.size) full = true;
-    }
+    // Rows up to the cursor, usage or not: fewer of them than at the last read means some were deleted.
+    const countTo = db.prepare('SELECT count(*) AS n FROM gen_metadata WHERE idx <= ?');
+    if (!full && checkDeleted && countTo.get(prior.cursor).n < prior.gens) full = true;
     const table = full ? new RecordTable(0, names) : prior.table;
     const rows = full ? new Map() : prior.rows;
     let cursor = full ? -1 : prior.cursor;
@@ -118,16 +119,19 @@ export async function readAntigravityDb({ fs, path, key, names, prior = null, re
       };
 
       const project = lastSegment(cwd);
-      let lastKnownMs = fallbackMs;
+      // A row with no time of its own takes the previous turn's, the same on a full and a partial read.
+      let lastKnownMs = table.length > 0 ? table.ms[table.length - 1] : fallbackMs;
       for (const row of list) {
-        if (Number.isInteger(row.idx) && row.idx > cursor) cursor = row.idx;
         if (!row.data) continue;
         const parsed = parseGenMetadata(asUint8Array(row.data));
         if (!parsed) continue;
-        const { input, output, cacheRead } = parsed;
-        if (input === 0 && output === 0 && cacheRead === 0) continue;
+        const { input, output, cacheRead, cacheWrite } = parsed;
+        if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) continue;
+        // Only past rows with usage, so a trailing row still being written is read again.
+        if (Number.isInteger(row.idx) && row.idx > cursor) cursor = row.idx;
 
-        let ms = stepMs(parsed.stepIndex);
+        let ms = parsed.timeMs;
+        if (!plausible(ms)) ms = stepMs(parsed.stepIndex);
         if (!plausible(ms)) ms = lastKnownMs;
         if (!plausible(ms)) continue;
         lastKnownMs = ms;
@@ -147,7 +151,7 @@ export async function readAntigravityDb({ fs, path, key, names, prior = null, re
           input,
           output,
           cacheRead,
-          0,
+          cacheWrite,
           0,
         ];
         if (known === undefined) rows.set(recKey, table.push(...args));
@@ -155,7 +159,7 @@ export async function readAntigravityDb({ fs, path, key, names, prior = null, re
       }
     }
 
-    return { status: 'ok', key, table, rows, cursor, size };
+    return { status: 'ok', key, table, rows, cursor, size, gens: countTo.get(cursor).n };
   } catch (error) {
     return { status: 'error', key, error: String(error?.message ?? error) };
   } finally {
@@ -168,8 +172,9 @@ export async function readAntigravityDb({ fs, path, key, names, prior = null, re
 // Decodes one `gen_metadata.data` protobuf blob. Returns null when the blob has no usage payload.
 // Wire layout verified against Antigravity CLI conversation databases:
 //   top.1 (inner) ->
-//     .4  (usage):  .2 = uncached input, .3 = total output (thinking + text), .5 = cache read,
-//                   .9 = thinking output, .10 = text output
+//     .4  (usage):  .2 = uncached input, .3 = total output (thinking + text), .4 = cache write,
+//                   .5 = cache read, .9 = thinking output, .10 = text output
+//     .9.4 (Timestamp): when the generation ran; newer builds leave it out
 //     .19 (string): model id (e.g. "gemini-4-neon")
 //     .20 (repeated {1: key, 2: value}): request_id, last_step_index, cascade_id
 export function parseGenMetadata(bytes) {
@@ -188,10 +193,15 @@ export function parseGenMetadata(bytes) {
   let requestId = '';
   let cascadeId = '';
   let stepIndex = -1;
+  let timeMs = NaN;
 
   for (const field of iterFields(inner)) {
     if (field.wire !== 2) continue;
-    if (field.num === 4) {
+    if (field.num === 9) {
+      for (const sub of iterFields(field.value)) {
+        if (sub.num === 4 && sub.wire === 2) timeMs = parseTimestampMsg(sub.value);
+      }
+    } else if (field.num === 4) {
       usageBytes = field.value;
     } else if (field.num === 19) {
       model = decodeUtf8(field.value).trim();
@@ -206,6 +216,7 @@ export function parseGenMetadata(bytes) {
 
   let input = 0;
   let output = 0;
+  let cacheWrite = 0;
   let cacheRead = 0;
   let thinking = 0;
   let textOut = 0;
@@ -213,6 +224,7 @@ export function parseGenMetadata(bytes) {
     if (field.wire !== 0) continue;
     if (field.num === 2) input = field.value;
     else if (field.num === 3) output = field.value;
+    else if (field.num === 4) cacheWrite = field.value;
     else if (field.num === 5) cacheRead = field.value;
     else if (field.num === 9) thinking = field.value;
     else if (field.num === 10) textOut = field.value;
@@ -223,10 +235,12 @@ export function parseGenMetadata(bytes) {
     model: model || 'unknown',
     input: count(input),
     output: count(output),
+    cacheWrite: count(cacheWrite),
     cacheRead: count(cacheRead),
     requestId,
     cascadeId,
     stepIndex,
+    timeMs,
   };
 }
 

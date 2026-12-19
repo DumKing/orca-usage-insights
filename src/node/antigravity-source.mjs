@@ -23,6 +23,7 @@ export function createAntigravitySource({
   let dbs = new Map(); // database path -> { key, table, rows, cursor, size, latest }
   let loaded = false;
   let dirty = false;
+  let dir = null; // the conversations folder at the last successful listing
 
   return { scan, flush, reset };
 
@@ -36,9 +37,14 @@ export function createAntigravitySource({
       found = await findAntigravityDbs({ fs, platform, env, home });
     } catch (error) {
       out.errors++;
+      // Keep what was already read, as a transcript folder that fails to list does.
+      if (dir !== null && !isTurnedOff(dir, disabled, platform)) {
+        for (const [path, e] of dbs) if (e.table.length > 0) out.sources.push({ id: path, table: e.table });
+      }
       out.folder = folder({ path: 'antigravity', state: 'warning', message: `Cannot list Antigravity data (${error?.code ?? 'error'})` });
       return out;
     }
+    dir = found.dir;
     if (found.missing) {
       out.folder = folder({ path: found.dir, source: found.source, state: 'empty' });
       return out;
@@ -83,9 +89,9 @@ export function createAntigravitySource({
         if (result.status === 'ok') {
           if (result.table !== before || result.table.version !== version) {
             out.changed = true;
-            entry = { key, table: result.table, rows: result.rows, cursor: result.cursor, size: result.size, latest: maxMs(result.table) };
+            entry = { key, table: result.table, rows: result.rows, cursor: result.cursor, size: result.size, gens: result.gens, latest: maxMs(result.table) };
           } else {
-            entry = { ...entry, key, cursor: result.cursor, size: result.size };
+            entry = { ...entry, key, cursor: result.cursor, size: result.size, gens: result.gens };
           }
           dbs.set(db.path, entry);
           dirty = true;
@@ -132,7 +138,7 @@ export function createAntigravitySource({
     if (!cacheFile || !dirty) return;
     dirty = false;
     const out = {};
-    for (const [path, e] of dbs) out[path] = { key: e.key, cursor: e.cursor, size: e.size, table: encodeTable(e.table) };
+    for (const [path, e] of dbs) out[path] = { key: e.key, cursor: e.cursor, size: e.size, gens: e.gens, table: encodeTable(e.table) };
     const tmp = `${cacheFile}.${process.pid}.tmp`;
     try {
       await fs.mkdir(p.dirname(cacheFile), { recursive: true });
@@ -155,7 +161,7 @@ export function createAntigravitySource({
     }
     if (raw?.version !== CACHE_VERSION || !isObject(raw.dbs)) return;
     for (const [path, e] of Object.entries(raw.dbs)) {
-      if (!isObject(e) || typeof e.key !== 'string' || !Number.isFinite(e.cursor) || !Number.isFinite(e.size)) continue;
+      if (!isObject(e) || typeof e.key !== 'string' || !Number.isFinite(e.cursor) || !Number.isFinite(e.size) || !Number.isFinite(e.gens)) continue;
       let table;
       try {
         table = decodeTable(e.table, names);
@@ -164,7 +170,7 @@ export function createAntigravitySource({
       }
       const rows = new Map();
       for (let i = 0; i < table.length; i++) if (table.keys[i] !== undefined) rows.set(table.keys[i], i);
-      dbs.set(path, { key: e.key, table, rows, cursor: e.cursor, size: e.size, latest: maxMs(table) });
+      dbs.set(path, { key: e.key, table, rows, cursor: e.cursor, size: e.size, gens: e.gens, latest: maxMs(table) });
     }
   }
 }

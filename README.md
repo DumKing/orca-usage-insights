@@ -116,7 +116,7 @@ By default the plugin reads this machine's `~/.claude`, `~/.config/claude` and `
 
 OpenCode 2.x is read from `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` (on Windows, `%USERPROFILE%\.local\share\opencode`, not `%APPDATA%`), or from the file `OPENCODE_DB` names. Channel builds such as `opencode-dev.db` count too, and installs older than 2.x are read from their old tables. The database is opened read-only and only changed messages are read. **Refresh** also drops messages deleted in OpenCode. It needs `node:sqlite` (Node 22.5 or newer, which Orca ships); without it the source shows a warning and everything else still works. SSH hosts don't read OpenCode yet.
 
-Antigravity (`agy`) is read from `~/.gemini/antigravity-cli/conversations/*.db`, or from `ANTIGRAVITY_APP_DATA_DIR/conversations` when `ANTIGRAVITY_APP_DATA_DIR` is set. Each conversation database is opened read-only and queried incrementally past the last generation index read; SSH hosts with `python3` read remote Antigravity conversation databases too.
+Antigravity (`agy`) is read from `~/.gemini/antigravity-cli/conversations/*.db`, or from the `conversations` folder under `ANTIGRAVITY_APP_DATA_DIR` (or `ANTIGRAVITY_CLI_DIR`) when one is set. Each conversation database is opened read-only and queried incrementally past the last generation index read; SSH hosts with `python3` read remote Antigravity conversation databases too. Gemini models have no bundled price yet, so their tokens count and their cost shows as `+`.
 
 Histories from all of them are combined. A transcript that several accounts share counts once, and so does a hard link or a copied Codex turn. Codex turns are matched by turn ID, so a session resumed or copied under a new session ID still counts once. Older Codex logs have no turn IDs and can't be matched across sessions. The transcripts don't say which subscription paid for a turn, so the totals cover all accounts together. The source strip under the filters shows each folder's status, files, turns and latest usage, and a transcript that several folders share is counted in each of them there.
 
@@ -163,7 +163,7 @@ Your transcripts stay on your machines. The plugin makes no network requests of 
 
 **What it keeps** in its cache folder, so later opens are fast:
 
-* token counts, times, model names and project folders (for OpenCode, in a file of its own);
+* token counts, times, model names and project folders (OpenCode and Antigravity each in a file of their own);
 * for Breakdown, a small file per transcript (plus one with where to read on from, for transcripts that can grow) with token counts per bucket, file paths (relative to the project or under `~`; any other absolute path keeps at most its first five folders, such as `/usr/lib/node_modules/typescript/lib`, with a user name under `home` or `Users` replaced by `*`), and command families. A command family is the program and, for a few tools like `git` or `npm`, the subcommand (`$ git status`). Arguments are dropped.
 
 It never stores message text, tool output, command arguments or file contents. The Explain prompt only contains numbers, paths and read commands; it is shown for you to copy, and nothing is sent anywhere until you paste it into an agent.
