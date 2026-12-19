@@ -4,10 +4,11 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { createAntigravityParser, createClaudeParser, createCodexParser } from '../core/records.mjs';
+import { createAntigravityParser, createClaudeParser, createCodexParser, createPiParser } from '../core/records.mjs';
 import { createRecordStore } from '../core/record-store.mjs';
 import { NameDict } from '../core/table.mjs';
 import { LIST_SCRIPT, createReadParser, parseListing, readScript } from './ssh-script.mjs';
+import { fileSession } from './transcript-files.mjs';
 
 const CACHE_VERSION = 5;
 // Version 3 held parser states as packed rows; the parsers convert them when restored. Codex entries from
@@ -248,17 +249,14 @@ export function createSshSource({
   }
 
   function freshEntry(file) {
-    const ctx = { sessionId: path.posix.basename(file.path).replace(/\.(jsonl|db)$/i, ''), project: file.kind === 'antigravity' ? '' : path.posix.basename(path.posix.dirname(file.path)), host: id };
+    const ctx = { sessionId: fileSession(file.kind, path.posix.basename(file.path).replace(/\.(jsonl|db)$/i, '')), project: file.kind === 'antigravity' ? '' : path.posix.basename(path.posix.dirname(file.path)), host: id };
     return { key: null, offset: 0, kind: file.kind, ctx, state: null, parser: makeParser(file.kind, ctx) };
   }
 
   // Every row's host is this source's id; an older cache's state may name another, so restores are relabelled.
   function makeParser(kind, ctx, state) {
-    const parser = kind === 'claude'
-      ? createClaudeParser(ctx, state, { names })
-      : kind === 'antigravity'
-        ? createAntigravityParser(ctx, state, { names })
-        : createCodexParser(ctx, state, { names });
+    const create = kind === 'claude' ? createClaudeParser : kind === 'pi' ? createPiParser : kind === 'antigravity' ? createAntigravityParser : createCodexParser;
+    const parser = create(ctx, state, { names });
     if (state) {
       const table = parser.table();
       table.host.fill(names.id(id), 0, table.length);
@@ -296,7 +294,7 @@ export function createSshSource({
       const legacy = LEGACY_CACHE_VERSIONS.has(raw?.version);
       if ((raw?.version !== CACHE_VERSION && !legacy) || raw.host !== host || typeof raw.files !== 'object' || raw.files === null) return;
       for (const [p, e] of Object.entries(raw.files)) {
-        if (!e || (e.kind !== 'claude' && e.kind !== 'codex' && e.kind !== 'antigravity') || !Number.isSafeInteger(e.offset) || e.offset < 0 || !e.state || typeof e.state !== 'object') continue;
+        if (!e || (e.kind !== 'claude' && e.kind !== 'codex' && e.kind !== 'pi' && e.kind !== 'antigravity') || !Number.isSafeInteger(e.offset) || e.offset < 0 || !e.state || typeof e.state !== 'object') continue;
         if (legacy && e.kind === 'codex') continue;
         files.set(p, { key: typeof e.key === 'string' ? e.key : null, offset: e.offset, kind: e.kind, ctx: { ...e.ctx, host: id }, state: e.state, parser: null });
       }
