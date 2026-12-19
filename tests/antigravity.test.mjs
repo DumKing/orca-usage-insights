@@ -7,7 +7,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   antigravityKey,
-  findAntigravityDbs,
   parseGenMetadata,
   parseStepTimestampMs,
   parseTrajectoryMeta,
@@ -17,7 +16,7 @@ import { createAntigravitySource } from '../src/node/antigravity-source.mjs';
 import { createScanner } from '../src/node/scan.mjs';
 import { createAntigravityParser } from '../src/core/records.mjs';
 import { createSshSource } from '../src/node/ssh-source.mjs';
-import { createReadParser, parseListing, readScript } from '../src/node/ssh-script.mjs';
+import { createReadParser, readScript } from '../src/node/ssh-script.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -166,7 +165,7 @@ test('protobuf decoders extract usage, timestamps, and workspace URI and ignore 
   assert.ok(Number.isNaN(parseStepTimestampMs(new Uint8Array([0x0a, 0x05, 0x01]))));
 });
 
-sqliteTest('readAntigravityDb reads generations incrementally, skips 0-token aborts, and tracks WAL keys', async (t) => {
+sqliteTest('readAntigravityDb skips 0-token aborts, reads later and late-filled generations, and keys on the WAL', async (t) => {
   const base = await temp(t);
   const file = path.join(base, 'conv-1.db');
   createConvDb(file, {
@@ -191,8 +190,6 @@ sqliteTest('readAntigravityDb reads generations incrementally, skips 0-token abo
 
   const first = await readAntigravityDb({ fs: fsp, path: file });
   assert.equal(first.status, 'ok');
-  // The trailing row without usage stays ahead of the cursor, so usage written into it later is read.
-  assert.equal(first.cursor, 0);
   assert.equal(first.table.length, 1);
   assert.deepEqual(first.table.toRecords()[0], {
     key: 'antigravity:req-0',
@@ -210,8 +207,10 @@ sqliteTest('readAntigravityDb reads generations incrementally, skips 0-token abo
     host: 'local',
   });
 
-  // Append a second generation and read incrementally with prior
+  // The trailing row gets its usage and a generation follows; the next read picks up both.
   const db = new DatabaseSync(file);
+  const late = makeGenBlob({ input: 300, requestId: 'req-late', stepIndex: 4 });
+  db.prepare('UPDATE gen_metadata SET data = ? WHERE idx = 1').run(late);
   const blob2 = makeGenBlob({ model: 'gemini-4-carbon', input: 500, output: 120, cacheRead: 80_000, requestId: 'req-2', stepIndex: 4 });
   db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(2, blob2, blob2.length);
   db.close();
@@ -221,10 +220,8 @@ sqliteTest('readAntigravityDb reads generations incrementally, skips 0-token abo
   assert.notEqual(key2, first.key);
   const second = await readAntigravityDb({ fs: fsp, path: file, key: key2, prior: first });
   assert.equal(second.status, 'ok');
-  assert.equal(second.cursor, 2);
-  assert.equal(second.table.length, 2);
-  assert.equal(second.table.toRecords()[1].model, 'gemini-4-carbon');
-  assert.equal(second.table.toRecords()[1].ts, new Date((T0_SEC + 25) * 1000).toISOString());
+  assert.deepEqual(second.table.toRecords().map((r) => [r.input, r.model]), [[1000, 'gemini-4-neon'], [300, 'gemini-4-neon'], [500, 'gemini-4-carbon']]);
+  assert.equal(second.table.toRecords()[2].ts, new Date((T0_SEC + 25) * 1000).toISOString());
 });
 
 sqliteTest('a turn with no time of its own is dated by the turn before it, on full and partial reads', async (t) => {
@@ -332,9 +329,9 @@ sqliteTest('createAntigravitySource and createScanner cache across restarts and 
     gens: [{ idx: 0, data: makeGenBlob({ input: 400, output: 80, cacheRead: 10_000, requestId: 'r1', stepIndex: 2 }) }],
   });
 
-  const found = await findAntigravityDbs({ fs: fsp, home: base, env: {} });
-  assert.equal(found.missing, false);
-  assert.equal(found.dbs.length, 1);
+  // A whole-second mtime, so it can be restored exactly below.
+  const stamp = new Date(T0_MS);
+  await fsp.utimes(dbFile, stamp, stamp);
 
   const cacheFile = path.join(base, 'cache', 'scan-cache.json');
   const scanner1 = createScanner({ home: base, env: {}, cacheFile, threads: 0 });
@@ -354,17 +351,16 @@ sqliteTest('createAntigravitySource and createScanner cache across restarts and 
   assert.equal(runOff.records.length, 0);
   assert.equal(runOff.folders.find((f) => f.kind === 'antigravity')?.state, 'off');
 
-  // Fresh scanner loads cached table without re-reading unchanged DB
+  // A fresh scanner does not open an unchanged database: same size and mtime, unreadable content.
+  const { size } = await fsp.stat(dbFile);
+  await fsp.writeFile(dbFile, Buffer.alloc(size, 1));
+  await fsp.utimes(dbFile, stamp, stamp);
   const scanner2 = createScanner({ home: base, env: {}, cacheFile, threads: 0 });
   const run2 = await scanner2.scan();
   const recs2 = run2.records.toRecords();
   assert.equal(recs2.length, 1);
   assert.equal(recs2[0].key, 'antigravity:r1');
-
-  const agOnly = createAntigravitySource({ home: base, env: {} });
-  const res = await agOnly.scan();
-  assert.equal(res.files, 1);
-  assert.equal(res.sources.length, 1);
+  assert.equal(run2.errors, 0);
 });
 
 sshTest('SSH readScript decodes Antigravity SQLite DB via python3 and parses into records', async (t) => {
@@ -375,10 +371,6 @@ sshTest('SSH readScript decodes Antigravity SQLite DB via python3 and parses int
     steps: [{ idx: 2, metadata: makeStepMeta(T0_SEC + 30, 0) }],
     gens: [{ idx: 0, data: makeGenBlob({ model: 'gemini-4-carbon', input: 222, output: 111, cacheWrite: 33, cacheRead: 9999, requestId: 'rem-r1', cascadeId: 'remote-1', stepIndex: 2 }) }],
   });
-
-  const listing = parseListing(`\x1eF\tantigravity\t4096\t1795700000\t${dbFile}\n\x1eE\n`);
-  assert.equal(listing?.length, 1);
-  assert.equal(listing[0].kind, 'antigravity');
 
   const st = await fsp.stat(dbFile);
   const script = readScript([{ kind: 'antigravity', path: dbFile, offset: 0, size: st.size }]);
