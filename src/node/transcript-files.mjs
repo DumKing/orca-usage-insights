@@ -10,7 +10,7 @@ const EMPTY = Buffer.alloc(0);
 const CHUNK_BYTES = 4 << 20;
 const TRANSCRIPT = /\.jsonl(\.zst)?$/i;
 // Pi names a file <time>_<session id>; records and digests name the session by the id alone.
-const fileSession = (kind, name) => (kind === 'pi' ? name.replace(/^\d{4}-\d{2}-\d{2}T[\d-]+Z?_/, '') : name);
+export const fileSession = (kind, name) => (kind === 'pi' ? name.replace(/^\d{4}-\d{2}-\d{2}T[\d-]+Z?_/, '') : name);
 const COMPRESSED = /\.zst$/i;
 
 const STAT_LIMIT = 64;
