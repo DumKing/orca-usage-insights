@@ -37,21 +37,21 @@ test('every data-i18n key in panel.html exists in MESSAGES', () => {
 })
 
 test('every breakdown bucket, reason and finding key has en and zh-CN entries', () => {
-  for (const key of Object.keys(BUCKET_INFO)) {
-    assert.ok(`bucket.${key}.label` in MESSAGES.en, `missing bucket.${key}.label`)
-    assert.ok(`bucket.${key}.tip` in MESSAGES.en, `missing bucket.${key}.tip`)
+  for (const [key, info] of Object.entries(BUCKET_INFO)) {
+    assert.equal(MESSAGES.en[`bucket.${key}.label`], info.label, `en mismatch for bucket.${key}.label`)
+    assert.equal(MESSAGES.en[`bucket.${key}.tip`], info.tip, `en mismatch for bucket.${key}.tip`)
     assert.ok(`bucket.${key}.label` in MESSAGES['zh-CN'], `missing zh bucket.${key}.label`)
     assert.ok(`bucket.${key}.tip` in MESSAGES['zh-CN'], `missing zh bucket.${key}.tip`)
   }
-  for (const key of Object.keys(REASON_INFO)) {
-    assert.ok(`reason.${key}.label` in MESSAGES.en, `missing reason.${key}.label`)
-    assert.ok(`reason.${key}.next` in MESSAGES.en, `missing reason.${key}.next`)
+  for (const [key, info] of Object.entries(REASON_INFO)) {
+    assert.equal(MESSAGES.en[`reason.${key}.label`], info.label, `en mismatch for reason.${key}.label`)
+    assert.equal(MESSAGES.en[`reason.${key}.next`], info.next, `en mismatch for reason.${key}.next`)
     assert.ok(`reason.${key}.label` in MESSAGES['zh-CN'], `missing zh reason.${key}.label`)
     assert.ok(`reason.${key}.next` in MESSAGES['zh-CN'], `missing zh reason.${key}.next`)
   }
-  for (const key of Object.keys(FINDING_INFO)) {
-    assert.ok(`finding.${key}.title` in MESSAGES.en, `missing finding.${key}.title`)
-    assert.ok(`finding.${key}.what` in MESSAGES.en, `missing finding.${key}.what`)
+  for (const [key, info] of Object.entries(FINDING_INFO)) {
+    assert.equal(MESSAGES.en[`finding.${key}.title`], info.title, `en mismatch for finding.${key}.title`)
+    assert.equal(MESSAGES.en[`finding.${key}.what`], info.what, `en mismatch for finding.${key}.what`)
     assert.ok(`finding.${key}.title` in MESSAGES['zh-CN'], `missing zh finding.${key}.title`)
     assert.ok(`finding.${key}.what` in MESSAGES['zh-CN'], `missing zh finding.${key}.what`)
   }
@@ -107,7 +107,8 @@ test('charts, banner and breakdown builders render Chinese when locale is zh-CN'
     const notHtml = notAnalysed(view)
     assert.match(notHtml, /未拆解部分/)
     assert.match(notHtml, /Antigravity 会话/)
-    assert.match(notHtml, /Claude Code、Codex 与 Pi/)
+    assert.match(notHtml, /Claude Code、Codex、Pi 与 Antigravity/)
+    assert.match(notHtml, /node:sqlite（Node 22\.5 或更高版本）及本地 Antigravity 对话数据库/)
     assert.match(priceLine({ asOf: '2026-11-11', overlay: null, canUndo: false, overrides: null }), /内置版本/)
   } finally {
     setLocale(prev, { persist: false })

@@ -60,7 +60,7 @@
   </tr>
 </table>
 
-费用基于 API 公开价格估算，反映的是相同 tokens 按 API 计费的等价金额，而非你的实际账单。Claude、OpenAI、OpenCode 和 Mistral 模型均按精确模型名称定价，支持长提示词阶梯价与 1 小时缓存写入（详见下文[价格说明](#价格说明)）。OpenCode 模型名称保留其渠道前缀（Console 为 `opencode/`，Go 为 `opencode-go/`），因为同一模型在不同渠道的价格可能不同；Pi 保留 Mistral 自身的模型 ID（`mistral-large-4`、`zai-glm-5-3` 等），由 models.dev 在 `mistral` 下定价并通过**同步价格**下载。未定价的模型仍计入 tokens，费用以 `+` 标记。
+费用基于 API 公开价格估算，反映的是相同 tokens 按 API 计费的等价金额，而非你的实际账单。Claude、OpenAI、OpenCode、Mistral 和 Google Gemini 模型均按精确模型名称定价，支持长提示词阶梯价与 1 小时缓存写入（详见下文[价格说明](#价格说明)）。OpenCode 模型名称保留其渠道前缀（Console 为 `opencode/`，Go 为 `opencode-go/`），因为同一模型在不同渠道的价格可能不同；Pi 保留 Mistral 自身的模型 ID（`mistral-large-4`、`zai-glm-5-3` 等），由 models.dev 在 `mistral` 下定价并通过**同步价格**下载。未定价的模型仍计入 tokens，费用以 `+` 标记。
 
 ## 费用拆解
 
@@ -83,11 +83,11 @@
   <img src="images/screenshot-explain.png" alt="解释此模式弹窗，已生成可直接复制的提示词" width="720">
 </p>
 
-`≈` 表示估算拆分（同一轮中的多个工具结果会按大小比例分摊）。无法拆解的花费（例如 SSH 主机、OpenCode 或 Antigravity 的用量）会列在**未拆解部分（Not analysed）**并说明原因。费用拆解跟随时间范围（含自定义日期），但不受模型或缓存 token 筛选影响。首次打开拆解视图会读取范围内发生过变更的会话记录，历史较多时可能需要几秒钟，之后仅增量读取新增行。
+`≈` 表示估算拆分（同一轮中的多个工具结果会按大小比例分摊）。无法拆解的花费（例如 SSH 主机、OpenCode，或缺少 `node:sqlite`/本地数据库时的 Antigravity 用量）会列在**未拆解部分（Not analysed）**并说明原因。费用拆解跟随时间范围（含自定义日期），但不受模型或缓存 token 筛选影响。首次打开拆解视图会读取范围内发生过变更的会话记录，历史较多时可能需要几秒钟，之后仅增量读取新增行。
 
 ## 价格说明
 
-插件内置了一份来自 [LiteLLM](https://github.com/BerriAI/litellm) 和 [models.dev](https://models.dev)（用于 OpenCode Console 与 Go 价格）的价格表。面板底部会显示当前使用的价格来源。
+插件内置了一份来自 [LiteLLM](https://github.com/BerriAI/litellm) 和 [models.dev](https://models.dev)（用于 OpenCode Console 与 Go、Mistral 和 Google Gemini 价格）的价格表。面板底部会显示当前使用的价格来源。
 
 点击**同步价格（Sync prices）**可从 LiteLLM 和 [models.dev](https://models.dev) 拉取最新价格表，并展示哪些条目有变化以及对你最近 30 天费用的影响。只有你勾选的条目才会被应用：两个来源一致的条目会默认预选，大幅波动或异常条目绝不会预选。**撤销（Undo）**可恢复上一次价格，**重置（Reset）**可恢复内置价格。
 
@@ -112,7 +112,7 @@
 }
 ```
 
-第一条仅修改已知模型的单项价格；第二条新增一个模型；`aliases` 则将某个模型名映射到另一个已知模型。除非模型名以 `claude-` 开头，否则新增模型需指定 `provider`：`anthropic` 将缓存写入拆分为 `5m` 和 `1h`，其他提供商（包括默认的 `openai`）使用统一的 `default` 费率。使用 `opencode/` 或 `opencode-go/` 前缀可设置对应渠道的价格。你的覆盖文件优先级始终高于内置和同步价格，且 Sync、Undo 和 Reset 均不会修改它。面板会在下次刷新时自动读取变更，并列出无法解析的配置行。
+第一条仅修改已知模型的单项价格；第二条新增一个模型；`aliases` 则将某个模型名映射到另一个已知模型。除非模型名以 `claude-` 或 `gemini-` 开头，否则新增模型需指定 `provider`：`anthropic` 将缓存写入拆分为 `5m` 和 `1h`，其他提供商（包括默认的 `openai`）使用统一的 `default` 费率。Gemini 模型 ID 使用 `google`。使用 `opencode/` 或 `opencode-go/` 前缀可设置对应渠道的价格。你的覆盖文件优先级始终高于内置和同步价格，且 Sync、Undo 和 Reset 均不会修改它。面板会在下次刷新时自动读取变更，并列出无法解析的配置行。
 
 ## 更多设备与目录
 
@@ -120,7 +120,7 @@
 
 OpenCode 2.x 会从 `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db`（Windows 上为 `%USERPROFILE%\.local\share\opencode`，而非 `%APPDATA%`）或 `OPENCODE_DB` 指定的路径读取。`opencode-dev.db` 等渠道版本也会被识别，2.x 之前的旧版本也会从旧表读取。数据库以只读方式打开，仅查询有变更的消息。点击**刷新**还会移除在 OpenCode 中已删除的消息。该功能依赖 `node:sqlite`（Node 22.5 及以上，Orca 已内置）；若不可用，来源处会显示警告，其余功能不受影响。SSH 主机暂不支持读取 OpenCode。
 
-Antigravity（`agy`）会从 `~/.gemini/antigravity-cli/conversations/*.db` 读取，若设置了 `ANTIGRAVITY_APP_DATA_DIR`（或 `ANTIGRAVITY_CLI_DIR`）则读取其下的 `conversations` 目录。每个对话数据库均以只读方式打开，并从上次读取的生成索引之后增量查询；安装了 `python3` 的 SSH 主机也支持读取远程 Antigravity 对话数据库。Gemini 模型暂未内置公开价格，其 tokens 正常计入总量，费用以 `+` 标记。
+Antigravity（`agy`）会从 `~/.gemini/antigravity-cli/conversations/*.db` 读取，若设置了 `ANTIGRAVITY_APP_DATA_DIR`（或 `ANTIGRAVITY_CLI_DIR`）则读取其下的 `conversations` 目录。每个对话数据库均以只读方式打开，并从上次读取的生成索引之后增量查询；安装了 `python3` 的 SSH 主机也支持读取远程 Antigravity 对话数据库。本地 Antigravity 对话数据库同时支持**费用拆解（Breakdown）**分析（需 `node:sqlite`）。
 
 所有来源的历史记录会合并统计。多个账户共享的记录、硬链接或复制的 Codex 轮次只会计入一次。Codex 轮次通过 turn ID 匹配，因此恢复或复制到新会话 ID 下的会话仍只计一次；更早期的 Codex 日志没有 turn ID，无法跨会话去重。由于记录本身不包含具体订阅归属，总计会合并所有账户。筛选栏下方的来源条会显示各目录的状态、文件数、轮次数与最新记录时间，多个目录共享的记录在各自来源中均会计数。
 
@@ -163,7 +163,7 @@ aws = ec2-1-2-3-4.compute.amazonaws.com
 
 你的会话记录始终留在你自己的设备上。插件不会主动发起任何网络请求，唯一的两个例外均由你手动触发：你自行添加的 SSH 连接，以及点击**同步价格**时从 `raw.githubusercontent.com`（LiteLLM）和 `models.dev` 下载公开价格表。这些请求不会上传任何与你的用量相关的数据。
 
-**读取的内容**：本机的 Claude Code、Codex 与 Pi 会话记录（包含 Codex 的 `.jsonl.zst` 压缩文件），以及本地 OpenCode 和 Antigravity SQLite 数据库。费用拆解暂不支持 OpenCode 和 Antigravity，因此它们的花费会列在**未拆解部分**。
+**读取的内容**：本机的 Claude Code、Codex 与 Pi 会话记录（包含 Codex 的 `.jsonl.zst` 压缩文件），以及本地 OpenCode 和 Antigravity SQLite 数据库。费用拆解已支持 Claude Code、Codex、Pi 与本地 Antigravity，暂不支持 OpenCode（其花费会列在**未拆解部分**）。
 
 **缓存在本地目录的内容**（用于加速后续打开）：
 
