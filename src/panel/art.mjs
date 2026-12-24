@@ -2,6 +2,8 @@
 // the skyline follows the daily series, lit windows follow output share, stars count the
 // current streak, and the sky follows the local hour the report was generated.
 
+import { t } from './i18n.js'
+
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 const SKIES = {
@@ -148,5 +150,6 @@ export function pixelBanner(report, opts = {}) {
       x += run
     }
   }
-  return `<svg class="banner" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" role="img" aria-label="Pixel skyline drawn from your usage" xmlns="http://www.w3.org/2000/svg">${body}</svg>`
+  const label = String(t('art.bannerLabel')).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+  return `<svg class="banner" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" role="img" aria-label="${label}" xmlns="http://www.w3.org/2000/svg">${body}</svg>`
 }
