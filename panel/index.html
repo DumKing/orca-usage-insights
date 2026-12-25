@@ -2664,7 +2664,8 @@ function sourceLabel(source) {
   const name = parts.at(-1) || t('src.root')
   const type = SOURCE_TYPE_KEYS.has(source.source) ? t(`src.type.${source.source}`) : t('src.type.extra')
   let id = name
-  if (source.source === 'orca') id = (name === 'home' ? parts.at(-2) || name : name).slice(0, 8)
+  // Account homes are named by a long id; `agy-sessions` is one folder for all of Orca's agy sessions.
+  if (source.source === 'orca') id = name === 'agy-sessions' ? name : (name === 'home' ? parts.at(-2) || name : name).slice(0, 8)
   else if (name === 'home' || name === 'claude' || name === 'codex' || name === 'conversations') id = parts.slice(-2).join('/')
   return `${provider} · ${type} · ${id}`
 }

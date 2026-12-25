@@ -7,31 +7,75 @@
 import os from 'node:os';
 import { asUint8Array, parseGenMetadata, parseStepTimestampMs, parseTrajectoryMeta } from '../core/antigravity-proto.mjs';
 import { RecordTable } from '../core/table.mjs';
-import { homeDir, pathFor } from './paths.mjs';
+import { homeDir, orcaUserData, pathFor, pathIdentity } from './paths.mjs';
 
 const MIN_YEAR = 2020;
 const DB_FILE = /\.db$/i;
 
-// `{ dir, dbs, missing }`: the Antigravity conversations folder and the database files in it.
+// Every place agy keeps conversations: its own CLI folder first, then Orca's `agy-sessions` when it exists.
+// Each is `{ dir, source, dbs, missing, error, failed }`: `error` when `dir` itself cannot be listed, and
+// `failed` the `{ dir, error }` of folders inside it that cannot. Never throws, so one never hides the other.
+export async function findAntigravityFolders({ fs, platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+  const cli = await cliFolder({ fs, platform, env, home });
+  const orca = await orcaFolder({ fs, platform, env, home, skip: cli.dir });
+  return orca.missing ? [cli] : [cli, orca];
+}
+
 // ANTIGRAVITY_APP_DATA_DIR (or ANTIGRAVITY_CLI_DIR) overrides the `~/.gemini/antigravity-cli` base folder.
-export async function findAntigravityDbs({ fs, platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+async function cliFolder({ fs, platform, env, home }) {
   const p = pathFor(platform);
   const override = nonEmpty(env.ANTIGRAVITY_APP_DATA_DIR) ?? nonEmpty(env.ANTIGRAVITY_CLI_DIR);
   const base = override ?? p.join(homeDir({ platform, env, home }), '.gemini', 'antigravity-cli');
   const source = override ? 'environment' : 'default';
   const dir = p.join(base, 'conversations');
+  return { dir, source, failed: [], ...(await listDbs({ fs, p, dir, source })) };
+}
+
+// Orca gives each agy session a data folder of its own: `<userData>/agy-sessions/<id>/conversations/*.db`.
+// They are one source, so the panel shows and turns off one folder rather than one per session.
+// `skip` is the CLI folder: a session started by Orca can have the override set to one of these.
+async function orcaFolder({ fs, platform, env, home, skip }) {
+  const p = pathFor(platform);
+  const source = 'orca';
+  const dir = p.join(orcaUserData({ platform, env, home }), 'agy-sessions');
+  const out = { dir, source, dbs: [], missing: false, error: null, failed: [] };
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return { dir, source, dbs: [], missing: true };
-    throw error;
+    if (isMissing(error)) return { ...out, missing: true };
+    return { ...out, error };
+  }
+  const dirs = entries
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => p.join(dir, entry.name, 'conversations'))
+    .filter((path) => pathIdentity(path, platform) !== pathIdentity(skip, platform))
+    .sort((a, b) => a.localeCompare(b));
+  const lists = await Promise.all(dirs.map((path) => listDbs({ fs, p, dir: path, source })));
+  lists.forEach((list, i) => {
+    out.dbs.push(...list.dbs);
+    if (list.error) out.failed.push({ dir: dirs[i], error: list.error });
+  });
+  return out;
+}
+
+// The database files directly in one conversations folder.
+async function listDbs({ fs, p, dir, source }) {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    return isMissing(error) ? { dbs: [], missing: true, error: null } : { dbs: [], missing: false, error };
   }
   const names = entries
     .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && DB_FILE.test(entry.name))
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
-  return { dir, source, dbs: names.map((name) => ({ path: p.join(dir, name), source })), missing: false };
+  return { dbs: names.map((name) => ({ path: p.join(dir, name), source })), missing: false, error: null };
+}
+
+function isMissing(error) {
+  return error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
 }
 
 // Stat key for a conversation database plus its WAL file. Active sessions often sit in the WAL until

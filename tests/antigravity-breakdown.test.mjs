@@ -448,3 +448,30 @@ test('unsupported SQLite leaves the session not analysed for the antigravity rea
   assert.equal(view.totals.notAnalysed[0].turns, 1);
   assert.ok(Math.abs(view.totals.notAnalysed[0].usd - view.totals.usageUsd) < 1e-9);
 });
+
+test('Breakdown reads Orca agy sessions and keeps their shards while they are turned off', async (t) => {
+  const w = await workspace(t);
+  const data = path.join(w.root, 'orca');
+  const dir = path.join(data, 'agy-sessions', 'p1', 'conversations');
+  await fsp.mkdir(dir, { recursive: true });
+  createConversation(path.join(dir, 'orca.db'), {
+    sessionId: 'orca',
+    steps: [step(1, 15)],
+    generations: [generation({ idx: 0, stepIndices: [1], sessionId: 'orca' })],
+  });
+  const scanner = createDigestScanner({
+    cacheDir: w.cacheDir,
+    home: w.home,
+    env: { HOME: w.home, ANTIGRAVITY_APP_DATA_DIR: w.agDir, ORCA_USER_DATA_PATH: data },
+    threads: 0,
+  });
+  t.after(() => scanner.close());
+
+  const on = await scanner.scan();
+  assert.deepEqual(on.files.map((f) => [f.sessionId, f.state]), [['orca', 'ok']]);
+  assert.equal(on.digests[0].digest.requests, 1);
+
+  const off = await scanner.scan({ extra: { disabled: [path.join(data, 'agy-sessions')] } });
+  assert.deepEqual(off.digests, []);
+  assert.equal((await shardNames(w.cacheDir)).length, 1);
+});

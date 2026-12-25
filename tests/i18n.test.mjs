@@ -159,6 +159,7 @@ test('built panel defaults to zh-CN under zh navigator, toggles language and per
     sources: [
       { id: 'local', kind: 'local', label: 'This machine', state: 'ok', files: 1, records: 2, lastScanAt: new Date().toISOString(), ms: 10 },
       { id: 'folder:ag', kind: 'folder', label: '/home/u/.gemini/antigravity-cli/conversations', path: '/home/u/.gemini/antigravity-cli/conversations', provider: 'antigravity', source: 'default', state: 'empty', files: 0, records: 0 },
+      { id: 'folder:ag-orca', kind: 'folder', label: '/home/u/.config/orca/agy-sessions', path: '/home/u/.config/orca/agy-sessions', provider: 'antigravity', source: 'orca', state: 'ok', files: 2, records: 2 },
       { id: 'folder:ag-warn', kind: 'folder', label: '/home/u/bad', path: '/home/u/bad', provider: 'antigravity', source: 'extra', state: 'warning', files: 0, records: 0, message: 'Some Antigravity data could not be read' },
     ],
     peakDay: { day: '2026-11-03', total: 1500 },
@@ -182,6 +183,7 @@ test('built panel defaults to zh-CN under zh navigator, toggles language and per
   assert.match(els.get('tiles').innerHTML, /缓存命中率/)
   assert.match(els.get('sources').innerHTML, /无数据库/)
   assert.match(els.get('sources').innerHTML, /Antigravity · 默认目录 · antigravity-cli\/conversations/)
+  assert.match(els.get('sources').innerHTML, /Antigravity · [^<]*Orca[^<]* · agy-sessions</)
   assert.match(els.get('notice').textContent, /部分 Antigravity 数据无法读取/)
 
   els.get('lang-toggle').listeners.click()

@@ -120,7 +120,7 @@
 
 OpenCode 2.x 会从 `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db`（Windows 上为 `%USERPROFILE%\.local\share\opencode`，而非 `%APPDATA%`）或 `OPENCODE_DB` 指定的路径读取。`opencode-dev.db` 等渠道版本也会被识别，2.x 之前的旧版本也会从旧表读取。数据库以只读方式打开，仅查询有变更的消息。点击**刷新**还会移除在 OpenCode 中已删除的消息。该功能依赖 `node:sqlite`（Node 22.5 及以上，Orca 已内置）；若不可用，来源处会显示警告，其余功能不受影响。SSH 主机暂不支持读取 OpenCode。
 
-Antigravity（`agy`）会从 `~/.gemini/antigravity-cli/conversations/*.db` 读取，若设置了 `ANTIGRAVITY_APP_DATA_DIR`（或 `ANTIGRAVITY_CLI_DIR`）则读取其下的 `conversations` 目录。每个对话数据库均以只读方式打开，并从上次读取的生成索引之后增量查询；安装了 `python3` 的 SSH 主机也支持读取远程 Antigravity 对话数据库。本地 Antigravity 对话数据库同时支持**费用拆解（Breakdown）**分析（需 `node:sqlite`）。
+Antigravity（`agy`）会从 `~/.gemini/antigravity-cli/conversations/*.db` 读取，若设置了 `ANTIGRAVITY_APP_DATA_DIR`（或 `ANTIGRAVITY_CLI_DIR`）则读取其下的 `conversations` 目录。在 Orca 里运行的 agy 会话也会一并读取，位于 Orca 数据目录的 `agy-sessions/*/conversations/*.db`，可在数据来源列表中单独关闭。每个对话数据库均以只读方式打开，并从上次读取的生成索引之后增量查询；安装了 `python3` 的 SSH 主机也支持读取远程 Antigravity 对话数据库。本地 Antigravity 对话数据库同时支持**费用拆解（Breakdown）**分析（需 `node:sqlite`）。
 
 所有来源的历史记录会合并统计。多个账户共享的记录、硬链接或复制的 Codex 轮次只会计入一次。Codex 轮次通过 turn ID 匹配，因此恢复或复制到新会话 ID 下的会话仍只计一次；更早期的 Codex 日志没有 turn ID，无法跨会话去重。由于记录本身不包含具体订阅归属，总计会合并所有账户。筛选栏下方的来源条会显示各目录的状态、文件数、轮次数与最新记录时间，多个目录共享的记录在各自来源中均会计数。
 

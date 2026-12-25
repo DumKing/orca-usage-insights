@@ -316,7 +316,7 @@ sqliteTest('turns already read stay counted while the conversations folder canno
   denied = true;
   const failed = await source.scan();
   assert.equal(failed.sources[0].table.length, 1);
-  assert.equal(failed.folder.state, 'warning');
+  assert.equal(failed.folders[0].state, 'warning');
 });
 
 sqliteTest('createAntigravitySource and createScanner cache across restarts and honor disabledFolders', async (t) => {
@@ -403,4 +403,98 @@ sshTest('SSH readScript decodes Antigravity SQLite DB via python3 and parses int
     cwd: '/srv/work/alpha',
     host: 'ssh:iriscore',
   });
+});
+
+// Orca 为每个 agy 会话单独建一个数据目录：<userData>/agy-sessions/<id>/conversations/*.db
+async function orcaConversation(data, profile, name, gen) {
+  const dir = path.join(data, 'agy-sessions', profile, 'conversations');
+  await fsp.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `${name}.db`);
+  createConvDb(file, { gens: [{ idx: 0, data: makeGenBlob({ atSec: T0_SEC, cascadeId: name, ...gen }) }] });
+  return file;
+}
+
+sqliteTest('conversations of every Orca agy session are counted next to the CLI folder', async (t) => {
+  const base = await temp(t);
+  const cli = path.join(base, '.gemini', 'antigravity-cli', 'conversations');
+  await fsp.mkdir(cli, { recursive: true });
+  createConvDb(path.join(cli, 'cli.db'), { gens: [{ idx: 0, data: makeGenBlob({ requestId: 'cli' }) }] });
+  const data = path.join(base, 'orca');
+  await orcaConversation(data, 'p1', 'one', { requestId: 'one' });
+  await orcaConversation(data, 'p2', 'two', { requestId: 'two' });
+  await fsp.mkdir(path.join(data, 'agy-sessions', 'no-conversations'), { recursive: true });
+
+  const run = await createScanner({ home: base, env: { ORCA_USER_DATA_PATH: data }, threads: 0 }).scan();
+  assert.deepEqual(run.records.toRecords().map((r) => r.key).sort(), ['antigravity:cli', 'antigravity:one', 'antigravity:two']);
+  assert.equal(run.errors, 0);
+  assert.deepEqual(
+    run.folders.filter((f) => f.kind === 'antigravity').map(({ path: dir, source, state, files, records }) => ({ dir, source, state, files, records })),
+    [
+      { dir: cli, source: 'default', state: 'ok', files: 1, records: 1 },
+      { dir: path.join(data, 'agy-sessions'), source: 'orca', state: 'ok', files: 2, records: 2 },
+    ],
+  );
+});
+
+sqliteTest('a turn found in both the CLI folder and an Orca session counts once', async (t) => {
+  const base = await temp(t);
+  const cli = path.join(base, '.gemini', 'antigravity-cli', 'conversations');
+  await fsp.mkdir(cli, { recursive: true });
+  const data = path.join(base, 'orca');
+  const file = await orcaConversation(data, 'p1', 'same', { requestId: 'same' });
+  await fsp.copyFile(file, path.join(cli, 'same.db'));
+  const run = await createScanner({ home: base, env: { ORCA_USER_DATA_PATH: data }, threads: 0 }).scan();
+  assert.equal(run.records.length, 1);
+});
+
+sqliteTest('an Orca session folder set as ANTIGRAVITY_APP_DATA_DIR is not listed twice', async (t) => {
+  const base = await temp(t);
+  const data = path.join(base, 'orca');
+  await orcaConversation(data, 'p1', 'one', { requestId: 'one' });
+  await orcaConversation(data, 'p2', 'two', { requestId: 'two' });
+  const env = { ORCA_USER_DATA_PATH: data, ANTIGRAVITY_APP_DATA_DIR: path.join(data, 'agy-sessions', 'p1') };
+  const run = await createAntigravitySource({ home: base, env }).scan();
+  assert.equal(run.files, 2);
+  assert.deepEqual(run.folders.map((f) => [f.source, f.files]), [['environment', 1], ['orca', 1]]);
+});
+
+sqliteTest('the Orca sessions turn off on their own and come back from the cache', async (t) => {
+  const base = await temp(t);
+  const data = path.join(base, 'orca');
+  const file = await orcaConversation(data, 'p1', 'one', { requestId: 'one' });
+  const stamp = new Date(T0_MS);
+  await fsp.utimes(file, stamp, stamp);
+  const source = createAntigravitySource({ home: base, env: { ORCA_USER_DATA_PATH: data } });
+  assert.equal((await source.scan()).sources.length, 1);
+
+  const off = await source.scan({ disabled: [path.join(data, 'agy-sessions')] });
+  assert.equal(off.sources.length, 0);
+  assert.deepEqual(off.folders.map((f) => f.state), ['empty', 'off']);
+
+  // 大小和修改时间不变、内容损坏：还能读到用量，说明用的是缓存，没有重新打开数据库
+  const { size } = await fsp.stat(file);
+  await fsp.writeFile(file, Buffer.alloc(size, 1));
+  await fsp.utimes(file, stamp, stamp);
+  const on = await source.scan();
+  assert.equal(on.sources[0]?.table.length, 1);
+  assert.equal(on.errors, 0);
+});
+
+sqliteTest('one unreadable Orca session keeps its turns and does not hide the others', async (t) => {
+  const base = await temp(t);
+  const data = path.join(base, 'orca');
+  await orcaConversation(data, 'p1', 'one', { requestId: 'one' });
+  await orcaConversation(data, 'p2', 'two', { requestId: 'two' });
+  let denied = null;
+  const readdir = async (dir, ...args) => {
+    if (denied !== null && dir === denied) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return fsp.readdir(dir, ...args);
+  };
+  const source = createAntigravitySource({ home: base, env: { ORCA_USER_DATA_PATH: data }, fs: { ...fsp, readdir } });
+  await source.scan();
+  denied = path.join(data, 'agy-sessions', 'p1', 'conversations');
+  const run = await source.scan();
+  assert.equal(run.sources.length, 2);
+  assert.equal(run.errors, 1);
+  assert.equal(run.folders.find((f) => f.source === 'orca').state, 'warning');
 });

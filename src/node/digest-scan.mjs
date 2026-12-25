@@ -7,7 +7,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import { join } from 'node:path';
 import { decodeDigest, encodeDigest, packDigest } from '../core/breakdown/digest-rows.mjs';
-import { antigravityKey, findAntigravityDbs } from './antigravity-db.mjs';
+import { antigravityKey, findAntigravityFolders } from './antigravity-db.mjs';
 import { readAntigravityDigest } from './antigravity-digest.mjs';
 import { createDigestConsumer } from './digest-consumer.mjs';
 import { createParsePool } from './parse-pool.mjs';
@@ -42,7 +42,6 @@ export function createDigestScanner({
   let pool = sharedPool;
   let run = null;
   let progress = { done: 0, total: 0 };
-  let agDir = null;
 
   return { scan, progress: () => ({ ...progress }), close };
 
@@ -73,20 +72,18 @@ export function createDigestScanner({
     const roots = await rootSpecs({ platform, env, home, readdir: fs.readdir });
     const listing = { errors: 0, failed: [], disabled: [] };
     const { found } = await listTranscripts({ fs, platform, roots, extra, run: listing });
-    let agDbs = [];
-    try {
-      const ag = await findAntigravityDbs({ fs, platform, env, home });
-      agDir = ag.dir;
+    const agDbs = [];
+    for (const ag of await findAntigravityFolders({ fs, platform, env, home })) {
       if (!ag.missing && isTurnedOff(ag.dir, extra?.disabled, platform)) {
         // Keep cached Antigravity shards so re-enabling the folder restores them without a database read.
         listing.disabled.push(ag.dir);
-      } else {
-        agDbs = ag.dbs;
+        continue;
       }
-    } catch {
-      listing.errors++;
+      agDbs.push(...ag.dbs);
       // A listing error says nothing about databases found by an earlier scan.
-      if (agDir) listing.failed.push(agDir);
+      const failed = ag.error ? [ag.dir] : ag.failed.map((f) => f.dir);
+      listing.errors += failed.length;
+      listing.failed.push(...failed);
     }
 
     progress = { done: 0, total: found.length + agDbs.length };
